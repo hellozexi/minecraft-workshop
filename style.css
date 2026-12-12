@@ -131,3 +131,12 @@ aside:has(#bench:not([hidden])) #rows{overflow:visible}
 #agentHelp a{color:inherit}
 #externalAgent{margin:8px auto 0;color:var(--accent);font-size:13px;padding:5px}
 #externalAgent[hidden]{display:none}
+.connect button[hidden]{display:none}
+.connect #cancel{border:1px solid #cbdad8;margin-top:14px}
+.monitor{background:#f0f7f5;border-radius:12px;padding:14px;line-height:1.6;color:#15594e}
+.monitor strong{font-size:15px;letter-spacing:0}
+.monitor small{display:block;color:#516967;font-size:12px}
+.monitor ol,#lastRun ol{padding:0;margin:8px 0 0;max-height:110px;overflow:auto;list-style:none;font-size:13px;color:#415e5a}
+.monitor li,#lastRun li{border-top:1px solid #dce8e4;padding:3px 0}
+#lastRun{margin-top:9px;line-height:1.5;color:#435c5a;font-size:13px}
+#lastRun summary{cursor:pointer}

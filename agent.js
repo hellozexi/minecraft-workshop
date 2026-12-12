@@ -2,9 +2,9 @@ const workshopPort=18764
 const originURL='http://127.0.0.1:'+workshopPort
 const localWorkshop=Boolean(document.querySelector('meta[name=workshop-key]')) || [originURL,'http://localhost:'+workshopPort].includes(location.origin)
 
-async function requestDesign(brief,signal){
-  if(localWorkshop) return localDesign(brief,signal)
-  const popup=window.open(originURL+'/connect.html','_blank','popup,width=480,height=520')
+async function requestDesign(brief,signal,onProgress){
+  if(localWorkshop) return localDesign(brief,signal,onProgress)
+  const popup=window.open(originURL+'/connect.html','_blank','popup,width=480,height=680')
   if(!popup) return {error:'请允许弹出本机 Codex 确认窗口。'}
   return new Promise(resolve=>{
     const {port1,port2}=new MessageChannel()
@@ -24,11 +24,14 @@ async function requestDesign(brief,signal){
     function ready(event){
       if(connected || event.origin!==originURL || event.source!==popup || event.data!=='workshop-ready') return
       connected=true
-      popup.postMessage(brief,originURL,[port2])
+      popup.postMessage({...brief,progress:true},originURL,[port2])
     }
     window.addEventListener('message',ready)
     signal.addEventListener('abort',cancel,{once:true})
-    port1.onmessage=event=>finish(event.data)
+    port1.onmessage=({data})=>{
+      if(data.type==='progress'||data.type==='heartbeat') onProgress?.(data)
+      else finish(data)
+    }
     const start=Date.now()
     const watch=setInterval(()=>{
       if(popup.closed) finish({error:'本机确认窗口已关闭。'})
@@ -107,12 +110,12 @@ async function openExternalAgent(){
 
 // Use the same loopback transport for direct visits and approved popups.
 // Retry only a rejected pre-generation request, never an interrupted job.
-async function localDesign(brief,signal){
+async function localDesign(brief,signal,onProgress){
   const meta=document.querySelector('meta[name=workshop-key]')
   async function submit(pageKey){
     return fetch('/api/design',{
       method:'POST',mode:'same-origin',signal,
-      headers:{'Content-Type':'application/json','X-Workshop-Key':pageKey},
+      headers:{'Content-Type':'application/json','X-Workshop-Key':pageKey,Accept:'application/x-ndjson'},
       body:JSON.stringify({...brief,pageKey})
     })
   }
@@ -125,5 +128,84 @@ async function localDesign(brief,signal){
       response=await submit(pageKey)
     }
   }
-  return response.json()
+  if(!response.headers?.get('content-type')?.includes('application/x-ndjson')) return response.json()
+  return readProgress(response.body,onProgress)
+}
+
+async function readProgress(stream,onProgress){
+  const reader=stream.pipeThrough(new TextDecoderStream()).getReader()
+  let pending=''
+  try{
+    while(true){
+      const {done,value}=await reader.read()
+      if(done) throw new Error('本机服务在返回蓝图前断开')
+      const lines=(pending+value).split('\n')
+      pending=lines.pop()
+      for(const line of lines){
+        if(!line) continue
+        const event=JSON.parse(line)
+        if(event.type==='result') return event.result
+        if(event.type==='progress'||event.type==='heartbeat') onProgress?.(event)
+      }
+    }
+  }finally{
+    reader.releaseLock()
+  }
+}
+
+function monitorDesign(container,initial){
+  document.getElementById('lastRun')?.remove()
+  const panel=document.createElement('section')
+  panel.className='monitor'
+  const title=document.createElement('strong')
+  title.textContent=initial
+  const time=document.createElement('small')
+  const history=document.createElement('ol')
+  panel.append(title,time,history)
+  container.replaceChildren(panel)
+  const start=Date.now()
+  let lastContact=0
+  let lastEvent=0
+  let roundStart=0
+  function refresh(){
+    const now=Date.now()
+    const seconds=Math.floor((now-start)/1000)
+    let info='已等待 '+seconds+' 秒'
+    if(lastContact){
+      const gap=Math.floor((now-lastContact)/1000)
+      info+=' · '+(gap>10?'本机已 '+gap+' 秒未响应':'本机已连接')
+      if(lastEvent) info+=' · 上次进展 '+Math.floor((now-lastEvent)/1000)+' 秒前'
+    }
+    if(roundStart && now-roundStart>20000){
+      info+=' · 本轮 '+Math.floor((now-roundStart)/1000)+' / 150 秒'
+    }
+    time.textContent=info
+  }
+  refresh()
+  const timer=setInterval(refresh,1000)
+  return {
+    update(event){
+      if(event.type==='heartbeat'||event.attempt!==undefined) lastContact=Date.now()
+      if(event.type==='progress'){
+        lastEvent=Date.now()
+        if(event.label==='启动本机 Codex') roundStart=lastEvent
+        title.textContent=(event.attempt?'第 '+event.attempt+' 轮 · ':'')+event.label
+        const item=document.createElement('li')
+        item.textContent=Math.floor(event.elapsed/1000)+' 秒　'+event.label
+        history.append(item)
+        history.scrollTop=history.scrollHeight
+      }
+      refresh()
+    },
+    stop(){
+      clearInterval(timer)
+      if(container.id!=='message' || !history.childElementCount) return
+      const details=document.createElement('details')
+      details.id='lastRun'
+      const summary=document.createElement('summary')
+      summary.textContent='本次生成记录 · '+Math.ceil((Date.now()-start)/1000)+' 秒'
+      details.append(summary,history)
+      container.after(details)
+    }
+  }
 }

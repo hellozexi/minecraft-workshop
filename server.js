@@ -1,4 +1,5 @@
 const http = require('node:http')
+const {createInterface}=require('node:readline')
 const {randomBytes}=require('node:crypto')
 const {readFile, mkdtemp, rm} = require('node:fs/promises')
 const {tmpdir} = require('node:os')
@@ -57,27 +58,53 @@ function validatePlan(plan,redstone,attempt,prompt){
   plan.redstone=true
 }
 
-async function design(prompt,signal,redstone) {
+// Only send lifecycle events. CLI output can contain private context.
+function reportAgentEvent(line,report){
+  let event
+  try{ event=JSON.parse(line) }catch{ return }
+  switch(event.type){
+    case 'thread.started': return report('Codex 会话已建立')
+    case 'turn.started': return report('Codex 已开始处理设计')
+    case 'item.started': return report('Codex 正在处理任务')
+    case 'item.completed':
+      return report(event.item?.type==='agent_message'?'收到 Codex 回复':'Codex 已完成一个步骤')
+    case 'turn.completed': return report('Codex 本轮已结束')
+    case 'turn.failed': return report('Codex 本轮失败')
+    case 'error':
+      return report(/reconnect/i.test(event.message)?'Codex 正在重新连接':'Codex 报告连接或执行错误')
+  }
+}
+
+async function design(prompt,signal,redstone,report) {
   const cwd = await mkdtemp(join(tmpdir(),'voxel-'))
   try {
     const skill=await workshopSkill(redstone)
     let task = skill+'\n'+designRules(redstone,parts)+'\nDesign brief: '+JSON.stringify(prompt)
     for(let attempt=0;attempt<2;attempt++){
-      const args = ['exec','--ignore-user-config','--ephemeral','--skip-git-repo-check',
+      const outputFile=join(cwd,'plan-'+attempt+'.json')
+      const args = ['exec','--json','--output-last-message',outputFile,'--ignore-user-config','--ephemeral','--skip-git-repo-check',
         '--sandbox','read-only','--disable','shell_tool','--disable','unified_exec',
         '--disable','hooks','--disable','apps','-c','web_search="disabled"',
         '-c','model_reasoning_effort="low"','--output-schema',join(__dirname,redstone?'redstone.schema.json':'plan.schema.json'),'-']
+      report('启动本机 Codex',attempt+1)
       const result = run('codex',args,{cwd,signal,timeout:150000,maxBuffer:4*1024*1024})
+      result.child.once('spawn',()=>report('Codex 已启动，等待会话'))
+      const events=createInterface({input:result.child.stdout,crlfDelay:Infinity})
+      events.on('line',line=>reportAgentEvent(line,report))
       result.child.stdin.on('error',()=>{})
       result.child.stdin.end(task)
-      const {stdout} = await result
+      await result
+      const stdout=await readFile(outputFile,'utf8')
+      report(redstone?'正在检查接线与元件':'正在校验蓝图和尺寸')
       try {
         const plan = JSON.parse(stdout)
         validatePlan(plan,redstone,attempt,prompt)
         plan.name = plan.name.slice(0,24)
+        report('蓝图校验完成 · '+plan.ops.length+' 条绘图指令')
         return plan
       } catch(error) {
         if(attempt) throw new Error('invalid plan')
+        report('首版未通过校验，准备自动修正')
         task += '\nRepair your entire previous plan. Error: '+error.message+'\n'+stdout.slice(0,40000)
       }
     }
@@ -150,16 +177,44 @@ const server = http.createServer(async (req,res)=>{
   busy=true
   const controller=new AbortController()
   res.on('close',()=>controller.abort())
+  const stream=req.headers.accept==='application/x-ndjson'
+  const start=Date.now()
+  let attempt=0
+  let heartbeat
+  function send(event){
+    if(!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event)+'\n')
+  }
+  function report(label,round){
+    if(round) attempt=round
+    if(stream) send({type:'progress',label,attempt,elapsed:Date.now()-start})
+  }
+  if(stream){
+    res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','X-Accel-Buffering':'no'})
+    report(redstone?'正在加载红石规则':'正在加载建筑规则')
+    heartbeat=setInterval(()=>send({type:'heartbeat',elapsed:Date.now()-start}),3000)
+  }
+  function complete(result,status=200){
+    if(stream){
+      send({type:'result',result})
+      res.end()
+    }else{
+      res.writeHead(status,{'Content-Type':'application/json'})
+      res.end(JSON.stringify(result))
+    }
+  }
   try {
-    const plan=await design(text,controller.signal,redstone)
-    res.setHeader('Content-Type','application/json')
-    res.end(JSON.stringify(plan))
+    complete(await design(text,controller.signal,redstone,report))
   } catch(error) {
     if(controller.signal.aborted) return
-    const invalid=error.message==='invalid plan'
-    console.error('Generation failed:',error.code,invalid?'invalid geometry':'CLI failure')
-    fail(502,invalid?'蓝图校验失败，请简化尺寸或描述后重试。':'Codex 生成失败，请检查本机 Codex 登录、额度和网络后重试。')
-  } finally { busy=false }
+    let message='Codex 生成失败，请检查本机登录、额度和网络后重试。'
+    if(error.code==='ENOENT') message='未找到 Codex 或蓝图文件，请检查本机 Codex CLI。'
+    else if(error.killed) message='本轮等待超过 150 秒，已停止。请缩小设计范围后重试。'
+    else if(error.message==='invalid plan') message='两次蓝图校验均未通过，请简化尺寸或描述后重试。'
+    complete({error:message},502)
+  } finally {
+    clearInterval(heartbeat)
+    busy=false
+  }
 })
 server.on('error',error=>{
   if(error.code!=='EADDRINUSE') throw error

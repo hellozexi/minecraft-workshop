@@ -160,13 +160,9 @@ async function submitDesign(event){
   if(!useAgent) return generate(text)
   running=new AbortController()
   pending(true)
-  const start=Date.now()
-  $('message').textContent=localWorkshop?'正在连接 Codex…':'请在本机弹窗中确认生成'
-  const timer=setInterval(()=>{
-    $('message').textContent=(localWorkshop?'正在设计并校验蓝图 · ':'等待本机 Codex 返回蓝图 · ')+Math.floor((Date.now()-start)/1000)+' 秒'
-  },1000)
+  const monitor=monitorDesign($('message'),localWorkshop?'正在连接本机 Codex':'请在本机弹窗中确认生成')
   try{
-    const plan=await requestDesign({prompt:text,redstone:redstoneMode},running.signal)
+    const plan=await requestDesign({prompt:text,redstone:redstoneMode},running.signal,monitor.update)
     if(plan.error){
       if(!localWorkshop) $('agentHelp').open=true
       $('message').textContent=plan.error
@@ -179,7 +175,7 @@ async function submitDesign(event){
   }catch(error){
     $('message').textContent=error.name==='AbortError'?'已取消生成':'无法加载蓝图，请通过本机 node server.js 服务打开网站。'
   }finally{
-    clearInterval(timer)
+    monitor.stop()
     running=null
     pending(false)
   }

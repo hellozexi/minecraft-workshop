@@ -35,3 +35,22 @@ test('failed renewal, repeated rejection and generation errors never loop',async
     assert.equal(calls.length,statuses.length)
   }
 })
+
+test('streaming handles split Unicode, heartbeats and a single final blueprint', async()=>{
+  const events=[]
+  const context={location:{origin:'http://localhost:18764'},TextDecoderStream,document:{querySelector:()=>null}}
+  vm.runInNewContext(readFileSync(require.resolve('./agent.js'),'utf8'),context)
+  const records=[{type:'progress',label:'首轮校验'},{type:'heartbeat'},{type:'result',result:{name:'樱花桥'}}]
+  const stream=new ReadableStream({
+    start(controller){
+      const bytes=new TextEncoder().encode(records.map(r=>JSON.stringify(r)+'\n').join(''))
+      for(let i=0;i<bytes.length;i+=2) controller.enqueue(bytes.slice(i,i+2))
+      controller.close()
+    }
+  })
+  const result=await context.readProgress(stream,e=>events.push(e.type))
+  assert.equal(result.name,'樱花桥')
+  assert.deepEqual(events,['progress','heartbeat'])
+  const interrupted=new ReadableStream({start(controller){controller.close()}})
+  await assert.rejects(context.readProgress(interrupted),/断开/)
+})

@@ -7,7 +7,7 @@ let accepted=false
 
 window.addEventListener('message',event=>{
   if(accepted || event.origin!==workshopOrigin || event.source!==window.opener) return
-  const {prompt,redstone}=event.data||{}
+  const {prompt,redstone,progress}=event.data||{}
   const channel=event.ports[0]
   if(!channel || typeof prompt!=='string' || !prompt.trim() || prompt.length>800) return
   accepted=true
@@ -16,12 +16,27 @@ window.addEventListener('message',event=>{
   confirmButton.disabled=false
   confirmButton.onclick=async()=>{
     confirmButton.disabled=true
-    statusText.textContent='正在生成。完成后会自动返回网站。'
+    confirmButton.hidden=true
+    const cancel=document.getElementById('cancel')
+    cancel.hidden=false
+    cancel.onclick=()=>controller.abort()
+    const monitor=monitorDesign(statusText,'正在连接本机服务')
+    function report(event){
+      monitor.update(event)
+      if(progress) channel.postMessage(event)
+    }
+    report({type:'progress',label:'本机已确认，正在提交',elapsed:0})
     try{
-      const result=await localDesign({prompt,redstone:redstone===true},controller.signal)
+      const result=await localDesign({prompt,redstone:redstone===true},controller.signal,report)
+      statusText.textContent=result.error||'蓝图已返回网站'
       channel.postMessage(result)
     }catch{
-      channel.postMessage({error:'本机服务连接中断，请检查本机工坊。'})
+      const error=controller.signal.aborted?'已取消生成':'本机服务连接中断，请检查本机工坊。'
+      statusText.textContent=error
+      channel.postMessage({error})
+    }finally{
+      monitor.stop()
+      cancel.hidden=true
     }
   }
 })
