@@ -1,11 +1,15 @@
 const workshopPort=18764
 const originURL='http://127.0.0.1:'+workshopPort
-const localWorkshop=[originURL,'http://localhost:'+workshopPort].includes(location.origin)
+const localWorkshop=Boolean(document.querySelector('meta[name=workshop-key]')) || [originURL,'http://localhost:'+workshopPort].includes(location.origin)
 
 async function requestDesign(brief,signal){
   if(localWorkshop){
     const response=await fetch('/api/design',{
-      method:'POST',headers:{'Content-Type':'application/json'},
+      method:'POST',mode:'same-origin',
+      headers:{
+        'Content-Type':'application/json',
+        'X-Workshop-Key':document.querySelector('meta[name=workshop-key]')?.content || ''
+      },
       body:JSON.stringify(brief),signal
     })
     return response.json()

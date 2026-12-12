@@ -1,4 +1,5 @@
 const http = require('node:http')
+const {randomBytes}=require('node:crypto')
 const {readFile, mkdtemp, rm} = require('node:fs/promises')
 const {tmpdir} = require('node:os')
 const {join} = require('node:path')
@@ -12,6 +13,8 @@ const {isCaneFarm} = require('./models.js')
 
 const run = promisify(execFile)
 const port = 18764
+// A loopback-only page can prove its origin even when a webview strips Origin.
+const pageKey=randomBytes(32).toString('hex')
 const address = '127.0.0.1:'+port
 const files = new Set(['index.html','connect.html','connect.js','agent.js','design-rules.js','skills/minecraft-workshop/SKILL.md','skills/minecraft-workshop/references/building.md','skills/minecraft-workshop/references/redstone.md','style.css','app.js','render.js','models.js','cottage.js','geometry.js','export.js','circuit.js','bench.js','calculator.js','arithmetic.js','contracts.js','screenpack.js','physical-screen.js','machine.js','rom.js'])
 const types = {md:'text/plain',html:'text/html', css:'text/css', js:'text/javascript'}
@@ -97,12 +100,21 @@ const server = http.createServer(async (req,res)=>{
     try {
       const data=await readFile(join(__dirname,file))
       res.setHeader('Content-Type',types[file.split('.').pop()]+'; charset=utf-8')
-      res.end(data)
+      if(file.endsWith('.html')){
+        res.setHeader('Cross-Origin-Resource-Policy','same-origin')
+        const meta='<meta name="workshop-key" content="'+pageKey+'">'
+        res.end(data.toString().replace('</head>',meta+'</head>'))
+      }else res.end(data)
     } catch { fail(404,'文件不存在') }
     return
   }
   if(req.method!=='POST'||req.url!=='/api/design') return fail(404,'接口不存在')
-  if(req.headers.origin!=='http://'+req.headers.host || req.headers['content-type']!=='application/json') return fail(403,'请求来源无效')
+  const origin=req.headers.origin
+  const sameOrigin=origin==='http://'+req.headers.host
+  const privateOrigin=(!origin || origin==='null') && req.headers['x-workshop-key']===pageKey
+  if(!sameOrigin && !privateOrigin) return fail(403,'无法验证本机页面，请刷新工坊后重试，或直接打开 http://'+address+'/')
+  const mediaType=req.headers['content-type']?.split(';')[0].trim().toLowerCase()
+  if(mediaType!=='application/json') return fail(415,'请使用 JSON 提交建筑描述')
   let text=''
   let redstone=false
   try {
