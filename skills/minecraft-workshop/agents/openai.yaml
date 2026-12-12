@@ -1,0 +1,4 @@
+interface:
+  display_name: "Minecraft 建造与红石工坊"
+  short_description: "规划方块建筑和 Java 版红石电路，检查线路、输入输出与显示结果"
+  default_prompt: "用 $minecraft-workshop 设计可复核的建筑或红石装置。"

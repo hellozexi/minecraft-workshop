@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>方块工坊 · 3D 建筑蓝图</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<canvas id="logo" width="80" height="80"></canvas><strong>方块工坊</strong>
+<span id="title"></span>
+<button id="historyBtn" data-icon="history">历史记录</button>
+<button id="save" class="primary" data-icon="download">导出蓝图</button>
+</header>
+<main>
+<section id="stage">
+<canvas id="scene" aria-label="建筑预览，拖动旋转，滚轮缩放" tabindex="0"></canvas>
+<div class="modes float">
+<button id="overall" class="active" data-icon="box">3D 总览</button>
+<button id="slice" data-icon="layers">逐层蓝图</button>
+</div>
+<div class="tools float">
+<button id="plus" title="放大" data-icon="plus"></button>
+<button id="minus" title="缩小" data-icon="minus"></button>
+<button id="reset" title="重置视角" data-icon="reset"></button>
+<button id="full" title="全屏预览" data-icon="full"></button>
+</div>
+<div class="layer float">
+<span data-icon="layers">层高</span>
+<button id="prev" title="下一层（向下）" data-icon="left"></button>
+<input id="level" type="range" min="1" aria-label="显示层数">
+<button id="next" title="上一层（向上）" data-icon="right"></button>
+<output id="amount"></output>
+</div>
+<div class="hint"><span data-icon="mouse">拖动旋转</span><span data-icon="zoom">滚轮缩放</span></div>
+</section>
+<aside>
+<form id="form">
+<h2 data-icon="stars">描述你的设计</h2>
+<div class="switch"><button type="button" id="agent">建筑</button><button type="button" id="redstone">红石装置</button><button type="button" id="local">本地模板</button></div>
+<div id="samples"><button type="button" id="machine">纯红石计算器</button><button type="button" id="calculator">紧凑版</button><button type="button" id="farm">甘蔗农场</button><button type="button" id="demo">延迟灯</button></div>
+<textarea id="promptText" maxlength="800" placeholder="例如，建一座跨河的朱红拱桥，两岸有樱花树和石灯笼…" aria-label="建筑描述">一座温馨的森林小屋，红色尖顶，木质墙面，周围有树木和鲜花</textarea>
+<div id="ideas"></div>
+<button class="primary" id="submit" data-icon="wand"><span id="action">生成建筑</span></button>
+<small id="usage">使用本机 Codex 账号额度</small>
+<details id="agentHelp" hidden>
+<summary>如何连接本机 Codex</summary>
+<p>在这台电脑上安装 Node.js 和 Codex CLI，登录 Codex。下载并解压项目，在目录中运行 <code>node server.js</code>。提交描述后，在本机弹窗中确认生成。</p>
+<a href="https://github.com/hellozexi/minecraft-workshop#readme" target="_blank" rel="noopener">查看源码和运行说明</a>
+</details>
+<button type="button" id="externalAgent">使用其他 Agent</button>
+<div id="message" role="status"></div>
+</form>
+<section id="bench" hidden>
+<h2 data-icon="layers"><span id="benchTitle">信号预览</span><button id="showChecks">检查与说明</button></h2>
+<output id="calculatorScreen" hidden></output><div id="inputs"></div>
+<div id="modules" hidden>
+<div id="moduleTabs"></div>
+<p id="moduleGuide"></p>
+</div>
+<div class="timeline"><button id="play" aria-label="播放或暂停">播放</button><input id="tick" type="range" min="0" max="64" value="0" aria-label="红石刻"><output id="time"></output></div>
+<div id="result" role="status"></div>
+</section>
+<section class="materials">
+<h2 data-icon="box">材料清单<button id="copy" data-icon="copy" title="复制材料清单"></button></h2>
+<details id="guide" hidden>
+<summary>Java 1.21.1 · 搭建与测试</summary>
+<p>俯视图上北下南，左西右东。每层从左到右共 10 格。</p>
+<p>第 1 层　箱子放在西端。潜行对着箱子侧面放第一个漏斗，再依次连接，8 个漏斗出口都朝西。</p>
+<p>第 2 层　漏斗上铺泥巴，南侧用石砖围出水槽，再填入 8 格水源。</p>
+<p>第 3 层　泥巴上种甘蔗，北侧放荧石，南侧用玻璃封住水槽。</p>
+<p>第 4–5 层　普通活塞推面和侦测器的脸都朝南，对准甘蔗。侦测器红点朝北，后方石砖上铺一排红石粉。</p>
+<p>第 6 层　用玻璃封顶。测试时先留一格，手动把一株甘蔗叠到三格高，检查活塞收割、底株保留和箱子进货，再补玻璃。</p>
+</details>
+<div class="stats"><div>方块总数<b id="total"></b></div><div>尺寸（宽 × 深 × 高）<b id="size"></b></div></div>
+<div id="rows"></div>
+</section>
+</aside>
+</main>
+<dialog id="modal"><button id="closeBtn" data-icon="close" title="关闭"></button><h2 id="modalTitle"></h2><div id="choices"></div></dialog>
+<script src="cottage.js"></script><script src="models.js"></script><script src="render.js"></script><script src="geometry.js"></script><script src="circuit.js"></script><script src="export.js"></script><script src="contracts.js"></script><script src="arithmetic.js"></script><script src="calculator.js"></script><script src="screenpack.js"></script><script src="rom.js"></script><script src="physical-screen.js"></script><script src="machine.js"></script><script src="bench.js"></script><script src="design-rules.js"></script><script src="agent.js"></script><script src="app.js"></script>
+</body></html>

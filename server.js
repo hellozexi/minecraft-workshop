@@ -1,0 +1,137 @@
+const http = require('node:http')
+const {readFile, mkdtemp, rm} = require('node:fs/promises')
+const {tmpdir} = require('node:os')
+const {join} = require('node:path')
+const {execFile} = require('node:child_process')
+const {promisify} = require('node:util')
+const {compile,parts,isRedstoneRequest} = require('./geometry.js')
+const {halfAdderPlan,xorPlan}=require('./logicparts.js')
+const {verifyLogic}=require('./contracts.js')
+const {calculatorRequest}=require('./calculator.js')
+const {isCaneFarm} = require('./models.js')
+
+const run = promisify(execFile)
+const address = '127.0.0.1:5173'
+const files = new Set(['index.html','connect.html','connect.js','agent.js','design-rules.js','skills/minecraft-workshop/SKILL.md','skills/minecraft-workshop/references/building.md','skills/minecraft-workshop/references/redstone.md','style.css','app.js','render.js','models.js','cottage.js','geometry.js','export.js','circuit.js','bench.js','calculator.js','arithmetic.js','contracts.js','screenpack.js','physical-screen.js','machine.js','rom.js'])
+const types = {md:'text/plain',html:'text/html', css:'text/css', js:'text/javascript'}
+const {designRules}=require('./design-rules')
+
+async function workshopSkill(redstone){
+  const root=join(__dirname,'skills','minecraft-workshop')
+  const chapter=redstone?'redstone.md':'building.md'
+  const sections=await Promise.all(['SKILL.md',join('references',chapter)].map(file=>readFile(join(root,file),'utf8')))
+  return sections.join('\n')
+}
+
+function validatePlan(plan,redstone,attempt,prompt){
+  const data=compile(plan)
+  if(!redstone){
+    const footprint=prompt.match(/(?:总占地|总尺寸|整体尺寸|严格占地)\s*(\d+)\s*[xX×*]\s*(\d+)/)
+    if(footprint){
+      const sizes=['x','z'].map(axis=>{
+        const values=data.map(b=>b[axis])
+        return Math.max(...values)-Math.min(...values)+1
+      })
+      if(sizes[0]!==+footprint[1]||sizes[1]!==+footprint[2]) throw new Error('整体尺寸为 '+sizes.join('×')+'，请满足'+footprint[0])
+    }
+    return
+  }
+  const components=data.filter(b=>parts.has(b.id))
+  if(data.length>4096 || components.length>512) throw new Error('Make smaller: max 4096 blocks, 512 devices including wire')
+  if(!components.some(b=>!['chest','barrel','furnace','slime','honey'].includes(b.id))) throw new Error('Missing functional redstone components')
+  const {checkCircuit}=require('./circuit.js')
+  const problems=checkCircuit(data).filter(w=>w.startsWith('检查：'))
+  const report=verifyLogic(prompt,data)
+  if(report?.total && report.errors.length) problems.unshift(...report.errors)
+  if(!attempt && problems.length) throw new Error(problems.slice(0,4).join(' '))
+  if(attempt && report?.errors.length && ['半加器','异或门'].includes(report.name)){
+    const replacement=report.name==='半加器'?halfAdderPlan():xorPlan()
+    if(!verifyLogic(prompt,compile(replacement)).errors.length){
+      Object.assign(plan,replacement,{fallback:true})
+    }
+  }
+  plan.redstone=true
+}
+
+async function design(prompt,signal,redstone) {
+  const cwd = await mkdtemp(join(tmpdir(),'voxel-'))
+  try {
+    const skill=await workshopSkill(redstone)
+    let task = skill+'\n'+designRules(redstone,parts)+'\nDesign brief: '+JSON.stringify(prompt)
+    for(let attempt=0;attempt<2;attempt++){
+      const args = ['exec','--ignore-user-config','--ephemeral','--skip-git-repo-check',
+        '--sandbox','read-only','--disable','shell_tool','--disable','unified_exec',
+        '--disable','hooks','--disable','apps','-c','web_search="disabled"',
+        '-c','model_reasoning_effort="low"','--output-schema',join(__dirname,redstone?'redstone.schema.json':'plan.schema.json'),'-']
+      const result = run('codex',args,{cwd,signal,timeout:150000,maxBuffer:4*1024*1024})
+      result.child.stdin.on('error',()=>{})
+      result.child.stdin.end(task)
+      const {stdout} = await result
+      try {
+        const plan = JSON.parse(stdout)
+        validatePlan(plan,redstone,attempt,prompt)
+        plan.name = plan.name.slice(0,24)
+        return plan
+      } catch(error) {
+        if(attempt) throw new Error('invalid plan')
+        task += '\nRepair your entire previous plan. Error: '+error.message+'\n'+stdout.slice(0,40000)
+      }
+    }
+  } finally {
+    await rm(cwd,{recursive:true,force:true})
+  }
+}
+
+let busy = false
+http.createServer(async (req,res)=>{
+  res.setHeader('Cache-Control','no-store')
+  res.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+  function fail(code,error){
+    res.writeHead(code,{'Content-Type':'application/json'})
+    res.end(JSON.stringify({error}))
+  }
+  if(![address,'localhost:5173'].includes(req.headers.host)) return fail(403,'请使用本机地址')
+  const file=['/','/calculator','/computer'].includes(req.url)?'index.html':req.url.slice(1)
+  if(req.method==='GET' && files.has(file)){
+    try {
+      const data=await readFile(join(__dirname,file))
+      res.setHeader('Content-Type',types[file.split('.').pop()]+'; charset=utf-8')
+      res.end(data)
+    } catch { fail(404,'文件不存在') }
+    return
+  }
+  if(req.method!=='POST'||req.url!=='/api/design') return fail(404,'接口不存在')
+  if(req.headers.origin!=='http://'+req.headers.host || req.headers['content-type']!=='application/json') return fail(403,'请求来源无效')
+  let text=''
+  let redstone=false
+  try {
+    req.setEncoding('utf8')
+    for await(const chunk of req){
+      text+=chunk
+      if(text.length>5000) return fail(413,'描述过长')
+    }
+    const request=JSON.parse(text)
+    text=request.prompt.trim()
+    redstone=request.redstone===true || isRedstoneRequest(text)
+    if(!text || text.length>800) throw new Error()
+  } catch { return fail(400,'请输入 1–800 字的建筑描述') }
+  const calculator=calculatorRequest(text)
+  if(calculator){
+    return fail(409,'请打开 http://127.0.0.1:5173/calculator 加载新版十进制加法器。')
+  }
+  if(isCaneFarm(text) && !redstone) return fail(409,'请刷新页面，再选择「Java 版 · 自动甘蔗农场」加载含红石元件的蓝图。')
+  if(busy) return fail(429,'正在生成另一座建筑，请稍后再试')
+  busy=true
+  const controller=new AbortController()
+  res.on('close',()=>controller.abort())
+  try {
+    const plan=await design(text,controller.signal,redstone)
+    res.setHeader('Content-Type','application/json')
+    res.end(JSON.stringify(plan))
+  } catch(error) {
+    if(controller.signal.aborted) return
+    const invalid=error.message==='invalid plan'
+    console.error('Generation failed:',error.code,invalid?'invalid geometry':'CLI failure')
+    fail(502,invalid?'蓝图校验失败，请简化尺寸或描述后重试。':'Codex 生成失败，请检查本机 Codex 登录、额度和网络后重试。')
+  } finally { busy=false }
+}).listen(5173,'127.0.0.1',()=>console.log('http://'+address))

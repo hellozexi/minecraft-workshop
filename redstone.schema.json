@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "name": {"type": "string"},
+    "guide": {"type":"string"},
+    "ops": {"type": "array", "items": {"type": "string"}}
+  },
+  "required": ["name", "ops", "guide"],
+  "additionalProperties": false
+}
