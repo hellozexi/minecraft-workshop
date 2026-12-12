@@ -1,4 +1,6 @@
-const localWorkshop=['http://127.0.0.1:5173','http://localhost:5173'].includes(location.origin)
+const workshopPort=18764
+const originURL='http://127.0.0.1:'+workshopPort
+const localWorkshop=[originURL,'http://localhost:'+workshopPort].includes(location.origin)
 
 async function requestDesign(brief,signal){
   if(localWorkshop){
@@ -8,8 +10,7 @@ async function requestDesign(brief,signal){
     })
     return response.json()
   }
-  const origin='http://127.0.0.1:5173'
-  const popup=window.open(origin+'/connect.html','_blank','popup,width=480,height=520')
+  const popup=window.open(originURL+'/connect.html','_blank','popup,width=480,height=520')
   if(!popup) return {error:'请允许弹出本机 Codex 确认窗口。'}
   return new Promise(resolve=>{
     const {port1,port2}=new MessageChannel()
@@ -27,9 +28,9 @@ async function requestDesign(brief,signal){
       finish({error:'已取消生成'})
     }
     function ready(event){
-      if(connected || event.origin!==origin || event.source!==popup || event.data!=='workshop-ready') return
+      if(connected || event.origin!==originURL || event.source!==popup || event.data!=='workshop-ready') return
       connected=true
-      popup.postMessage(brief,origin,[port2])
+      popup.postMessage(brief,originURL,[port2])
     }
     window.addEventListener('message',ready)
     signal.addEventListener('abort',cancel,{once:true})

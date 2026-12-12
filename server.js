@@ -11,7 +11,8 @@ const {calculatorRequest}=require('./calculator.js')
 const {isCaneFarm} = require('./models.js')
 
 const run = promisify(execFile)
-const address = '127.0.0.1:5173'
+const port = 18764
+const address = '127.0.0.1:'+port
 const files = new Set(['index.html','connect.html','connect.js','agent.js','design-rules.js','skills/minecraft-workshop/SKILL.md','skills/minecraft-workshop/references/building.md','skills/minecraft-workshop/references/redstone.md','style.css','app.js','render.js','models.js','cottage.js','geometry.js','export.js','circuit.js','bench.js','calculator.js','arithmetic.js','contracts.js','screenpack.js','physical-screen.js','machine.js','rom.js'])
 const types = {md:'text/plain',html:'text/html', css:'text/css', js:'text/javascript'}
 const {designRules}=require('./design-rules')
@@ -83,14 +84,14 @@ async function design(prompt,signal,redstone) {
 }
 
 let busy = false
-http.createServer(async (req,res)=>{
+const server = http.createServer(async (req,res)=>{
   res.setHeader('Cache-Control','no-store')
   res.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
   function fail(code,error){
     res.writeHead(code,{'Content-Type':'application/json'})
     res.end(JSON.stringify({error}))
   }
-  if(![address,'localhost:5173'].includes(req.headers.host)) return fail(403,'请使用本机地址')
+  if(![address,'localhost:'+port].includes(req.headers.host)) return fail(403,'请使用本机地址')
   const file=['/','/calculator','/computer'].includes(req.url)?'index.html':req.url.slice(1)
   if(req.method==='GET' && files.has(file)){
     try {
@@ -117,7 +118,7 @@ http.createServer(async (req,res)=>{
   } catch { return fail(400,'请输入 1–800 字的建筑描述') }
   const calculator=calculatorRequest(text)
   if(calculator){
-    return fail(409,'请打开 http://127.0.0.1:5173/calculator 加载新版十进制加法器。')
+    return fail(409,'请打开 http://'+address+'/calculator 加载新版十进制加法器。')
   }
   if(isCaneFarm(text) && !redstone) return fail(409,'请刷新页面，再选择「Java 版 · 自动甘蔗农场」加载含红石元件的蓝图。')
   if(busy) return fail(429,'正在生成另一座建筑，请稍后再试')
@@ -134,4 +135,10 @@ http.createServer(async (req,res)=>{
     console.error('Generation failed:',error.code,invalid?'invalid geometry':'CLI failure')
     fail(502,invalid?'蓝图校验失败，请简化尺寸或描述后重试。':'Codex 生成失败，请检查本机 Codex 登录、额度和网络后重试。')
   } finally { busy=false }
-}).listen(5173,'127.0.0.1',()=>console.log('http://'+address))
+})
+server.on('error',error=>{
+  if(error.code!=='EADDRINUSE') throw error
+  console.error('端口 '+port+' 已被占用。如果方块工坊已启动，请直接打开 http://'+address+'/')
+  process.exitCode=1
+})
+server.listen(port,'127.0.0.1',()=>console.log('http://'+address))
