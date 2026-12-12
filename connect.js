@@ -18,15 +18,8 @@ window.addEventListener('message',event=>{
     confirmButton.disabled=true
     statusText.textContent='正在生成。完成后会自动返回网站。'
     try{
-      const response=await fetch('/api/design',{
-        method:'POST',mode:'same-origin',
-        headers:{
-          'Content-Type':'application/json',
-          'X-Workshop-Key':document.querySelector('meta[name=workshop-key]')?.content || ''
-        },
-        body:JSON.stringify({prompt,redstone:redstone===true}),signal:controller.signal
-      })
-      channel.postMessage(await response.json())
+      const result=await localDesign({prompt,redstone:redstone===true},controller.signal)
+      channel.postMessage(result)
     }catch{
       channel.postMessage({error:'本机服务连接中断，请检查本机工坊。'})
     }

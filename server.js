@@ -95,6 +95,14 @@ const server = http.createServer(async (req,res)=>{
     res.end(JSON.stringify({error}))
   }
   if(![address,'localhost:'+port].includes(req.headers.host)) return fail(403,'请使用本机地址')
+  if(req.method==='GET' && req.url==='/api/session'){
+    if(req.headers['sec-fetch-site']==='cross-site') return fail(403,'请从本机工坊打开')
+    res.setHeader('Cross-Origin-Resource-Policy','same-origin')
+    res.setHeader('Content-Type','application/json')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.end(JSON.stringify({pageKey}))
+    return
+  }
   const file=['/','/calculator','/computer'].includes(req.url)?'index.html':req.url.slice(1)
   if(req.method==='GET' && files.has(file)){
     try {
@@ -112,7 +120,7 @@ const server = http.createServer(async (req,res)=>{
   const origin=req.headers.origin
   const sameOrigin=origin==='http://'+req.headers.host
   const privateOrigin=(!origin || origin==='null') && req.headers['x-workshop-key']===pageKey
-  if(!sameOrigin && !privateOrigin) return fail(403,'无法验证本机页面，请刷新工坊后重试，或直接打开 http://'+address+'/')
+  if(req.headers['sec-fetch-site']==='cross-site') return fail(403,'请使用本机工坊的确认窗口生成')
   const mediaType=req.headers['content-type']?.split(';')[0].trim().toLowerCase()
   if(mediaType!=='application/json') return fail(415,'请使用 JSON 提交建筑描述')
   let text=''
@@ -124,6 +132,11 @@ const server = http.createServer(async (req,res)=>{
       if(text.length>5000) return fail(413,'描述过长')
     }
     const request=JSON.parse(text)
+    // Only the loopback page can read the proof. Some webviews rewrite
+    // Origin and remove custom headers, so accept the proof in JSON too.
+    if(!sameOrigin && !privateOrigin && request?.pageKey!==pageKey){
+      return fail(403,'本机连接凭证已更新，请重新打开 http://'+address+'/')
+    }
     text=request.prompt.trim()
     redstone=request.redstone===true || isRedstoneRequest(text)
     if(!text || text.length>800) throw new Error()

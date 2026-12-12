@@ -3,17 +3,7 @@ const originURL='http://127.0.0.1:'+workshopPort
 const localWorkshop=Boolean(document.querySelector('meta[name=workshop-key]')) || [originURL,'http://localhost:'+workshopPort].includes(location.origin)
 
 async function requestDesign(brief,signal){
-  if(localWorkshop){
-    const response=await fetch('/api/design',{
-      method:'POST',mode:'same-origin',
-      headers:{
-        'Content-Type':'application/json',
-        'X-Workshop-Key':document.querySelector('meta[name=workshop-key]')?.content || ''
-      },
-      body:JSON.stringify(brief),signal
-    })
-    return response.json()
-  }
+  if(localWorkshop) return localDesign(brief,signal)
   const popup=window.open(originURL+'/connect.html','_blank','popup,width=480,height=520')
   if(!popup) return {error:'请允许弹出本机 Codex 确认窗口。'}
   return new Promise(resolve=>{
@@ -113,4 +103,27 @@ async function openExternalAgent(){
   }catch{
     instructions.value='无法读取 Skill，请通过工坊网站打开。'
   }
+}
+
+// Use the same loopback transport for direct visits and approved popups.
+// Retry only a rejected pre-generation request, never an interrupted job.
+async function localDesign(brief,signal){
+  const meta=document.querySelector('meta[name=workshop-key]')
+  async function submit(pageKey){
+    return fetch('/api/design',{
+      method:'POST',mode:'same-origin',signal,
+      headers:{'Content-Type':'application/json','X-Workshop-Key':pageKey},
+      body:JSON.stringify({...brief,pageKey})
+    })
+  }
+  let response=await submit(meta?.content || '')
+  if(response.status===403){
+    const session=await fetch('/api/session',{mode:'same-origin',cache:'no-store',signal})
+    if(session.ok){
+      const {pageKey}=await session.json()
+      if(meta) meta.content=pageKey
+      response=await submit(pageKey)
+    }
+  }
+  return response.json()
 }
